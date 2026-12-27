@@ -54,7 +54,8 @@ function closeVoice(){
   decoded=null
   player.src=introURL
   words.textContent=''
-  button.focus({preventScroll:true})
+  const opener=phone.matches?$('.cta'):button
+  opener.focus({preventScroll:true})
 }
 const player=$('#pegAudio'), introURL=player.src
 let decoded=null,replay=null
