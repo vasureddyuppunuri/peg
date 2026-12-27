@@ -1,0 +1,5 @@
+# PEG
+Open PEG-KEY.txt in the project root. Add your OpenRouter key immediately after the equals sign and save. The server reads the file on each request. Never share a filled key file or serve this project root.
+On Windows with uv installed run Start-PEG.cmd and go to http://127.0.0.1:8121/. First launch downloads Python and the pinned libraries. Use a browser with speech recognition. Say hello opens the voice strip. Tap its microphone to speak.
+Browser recognition may process microphone audio remotely. The server sends recent turns as text to OpenRouter and its model provider. OPENROUTER_MODEL defaults to openrouter/free. Pocket TTS generates replies locally from peg.wav, a section of the supplied recording. Speech is an approximation and pronunciation may vary. No system voice or alternate speaker is used. Intro and outage audio are pre-rendered. Close to clear conversation history.
+The model includes its license. Figtree and DM Sans licenses are under assets. PEG cannot provide emergency care.

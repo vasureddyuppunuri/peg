@@ -1,0 +1,12 @@
+api.txt
+PEG-KEY.txt
+PEG-Local-Voice.zip
+.env
+.env.*
+!.env.example
+.callback-env/
+.peg-env/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/

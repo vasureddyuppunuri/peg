@@ -1,0 +1,182 @@
+"""PEG website and voice API."""
+import asyncio, base64, ipaddress, logging, os, time
+from collections import deque
+from contextlib import asynccontextmanager
+from functools import lru_cache
+import numpy as np
+import sherpa_onnx
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+import httpx
+from app import lifespan, sentences, speech, callback, app as webhook
+
+root=Path(__file__).resolve().parent
+site=root.parent/'site'
+model=root.parent/'sherpa-onnx-whisper-tiny.en'
+required_files=(site/'index.html', model/'tiny.en-encoder.int8.onnx',
+                model/'tiny.en-decoder.int8.onnx', model/'tiny.en-tokens.txt')
+
+
+@asynccontextmanager
+async def website_lifespan(app):
+    missing=[str(path) for path in required_files if not path.is_file()]
+    if missing:
+        raise RuntimeError('Missing website assets: '+', '.join(missing))
+    async with lifespan(app):
+        await asyncio.to_thread(recognizer)
+        yield
+
+
+app = FastAPI(lifespan=website_lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+fixed={'intro':'Hi, I’m Peg. Bunny made me for you. We will be friends from now on!',
+       'sorry':'Oh oh, my brain is braining. I’m sorry, I’m not available right now. So sorry!'}
+lock=asyncio.Lock()
+asr_lock=asyncio.Lock()
+rate_windows={}
+last_rate_cleanup=0.0
+RATE_WINDOW=60
+
+
+def verify_site_request(request):
+    host=request.headers.get('host','')
+    origin=os.getenv('PUBLIC_ORIGIN') or os.getenv('RENDER_EXTERNAL_URL')
+    if origin:
+        parsed=urlsplit(origin.rstrip('/'))
+        if (parsed.scheme not in ('http','https') or not parsed.hostname
+                or parsed.username or parsed.password or parsed.path not in ('','/')
+                or parsed.query or parsed.fragment
+                or (parsed.scheme!='https' and parsed.hostname not in ('127.0.0.1','localhost'))):
+            raise HTTPException(503,'Invalid PUBLIC_ORIGIN configuration')
+        expected_host=parsed.netloc
+        expected_origin=parsed.scheme+'://'+parsed.netloc
+    else:
+        if host not in ('127.0.0.1:8123','localhost:8123'):
+            raise HTTPException(403)
+        expected_host=host
+        expected_origin='http://'+host
+    if host.lower()!=expected_host.lower() or request.headers.get('origin','').lower()!=expected_origin.lower():
+        raise HTTPException(403)
+
+
+def enforce_rate_limit(request, endpoint):
+    global last_rate_cleanup
+    raw_limit=os.getenv(endpoint+'_REQUESTS_PER_MINUTE','10' if endpoint=='VOICE' else '30')
+    try:
+        limit=int(raw_limit)
+    except ValueError as exc:
+        raise RuntimeError(endpoint+'_REQUESTS_PER_MINUTE must be a positive integer') from exc
+    if limit<1:
+        raise RuntimeError(endpoint+'_REQUESTS_PER_MINUTE must be a positive integer')
+
+    forwarded=request.headers.get('x-forwarded-for')
+    client=(forwarded.split(',')[0].strip() if forwarded else
+            request.client.host if request.client else '')
+    try:
+        client=ipaddress.ip_address(client).compressed
+    except ValueError as exc:
+        raise HTTPException(400,'Could not determine client address') from exc
+
+    now=time.monotonic()
+    key=(endpoint,client)
+    if now-last_rate_cleanup>=RATE_WINDOW:
+        for old_key, attempts in list(rate_windows.items()):
+            while attempts and now-attempts[0]>=RATE_WINDOW:
+                attempts.popleft()
+            if not attempts:
+                del rate_windows[old_key]
+        last_rate_cleanup=now
+    if key not in rate_windows and len(rate_windows)>=10000:
+        raise HTTPException(503,'Rate limiter is at capacity')
+    attempts=rate_windows.setdefault(key,deque())
+    while attempts and now-attempts[0]>=RATE_WINDOW:
+        attempts.popleft()
+    if len(attempts)>=limit:
+        retry_after=max(1,int(RATE_WINDOW-(now-attempts[0])))
+        raise HTTPException(429,'Too many requests',headers={'Retry-After':str(retry_after)})
+    attempts.append(now)
+
+
+@app.get('/health')
+async def health():
+    return {'status':'ok'}
+
+
+@lru_cache(maxsize=1)
+def recognizer():
+    return sherpa_onnx.OfflineRecognizer.from_whisper(
+        encoder=str(model/'tiny.en-encoder.int8.onnx'),
+        decoder=str(model/'tiny.en-decoder.int8.onnx'),
+        tokens=str(model/'tiny.en-tokens.txt'), num_threads=3)
+
+
+def transcribe(data):
+    model=recognizer()
+    stream=model.create_stream()
+    stream.accept_waveform(16000,np.frombuffer(data,dtype='<i2').astype('float32')/32768)
+    model.decode_stream(stream)
+    return stream.result.text.strip()
+
+
+@app.post('/listen')
+async def listen(request:Request):
+    verify_site_request(request)
+    enforce_rate_limit(request,'LISTEN')
+    size=int(request.headers.get('content-length','0'))
+    if not 3200<=size<=1000000 or size%2:
+        raise HTTPException(422)
+    data=await request.body()
+    async with asr_lock:
+        return {'text':await asyncio.to_thread(transcribe,data)}
+
+
+class Turn(BaseModel):
+    role: Literal['assistant','user']
+    content: str = Field(min_length=1,max_length=700)
+
+
+async def synth(s,text,kind):
+    async def generate():
+        return b''.join([block async for block in speech(s,text,'mp3_44100_128')])
+    if not kind:
+        return await generate()
+    async with lock:
+        folder=root/'fallback'/s.voice
+        path=folder/('intro' if kind=='intro' else 'mp3_44100_128')
+        if not path.exists():
+            data=await generate()
+            folder.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(data)
+        return path.read_bytes()
+
+
+@app.post('/voice')
+async def voice(request:Request, turns:list[Turn], kind:Literal['intro','sorry','reply']='reply'):
+    verify_site_request(request)
+    enforce_rate_limit(request,'VOICE')
+    if len(turns)>5 or (kind=='reply' and (not turns or turns[-1].role!='user')):
+        raise HTTPException(422)
+    s=request.app.state
+    async with asyncio.timeout(55):
+        if kind=='reply':
+            try:
+                history=[t.model_dump() for t in turns[:-1]]
+                text=' '.join([line async for line in sentences(s,turns[-1].content,history)])
+                if not text.strip():kind='sorry'
+            except Exception as exc:
+                logging.warning("Reply failure %s %s",type(exc).__name__,getattr(exc,'status_code',None))
+                kind='sorry'
+        if kind!='reply':text=fixed[kind]
+        try:
+            sound=await synth(s,text,None if kind=='reply' else kind)
+        except httpx.HTTPStatusError as error:
+            return {'reply':text,'error':error.response.status_code}
+        except Exception:
+            return {'reply':text,'error':503}
+        return {'reply':text,'audio':base64.b64encode(sound).decode('ascii')}
+
+
+app.mount('/',StaticFiles(directory=site,html=True))

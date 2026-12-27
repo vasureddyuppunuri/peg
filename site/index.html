@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:,">
+<title>PEG — Small penguin. Big ideas.</title>
+<link rel="stylesheet" href="styles.css?v=wave">
+<script defer src="main.js?v=wave"></script>
+<script defer src="talk.js?v=wave"></script>
+<svg width="0" height="0" style="position:absolute;width:0" aria-hidden="true"><filter id="detail" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%"><feConvolveMatrix order="3" kernelMatrix="0 -1 0 -1 6  -1 0 -1 0" divisor="2" preserveAlpha="true"/></filter></svg>
+<main>
+<div class="wordmark">PEG</div>
+<div class="landscape" aria-hidden="true"></div>
+<div class="snow" aria-hidden="true"></div>
+<div class="frost" aria-hidden="true"></div>
+<div class="shadow" aria-hidden="true"></div>
+<div class="scene">
+<img id="base" src="assets/mouth/Pip-Closed.png" alt="Peg, a fluffy penguin sitting in the snow near a tiny cabin">
+<canvas width="1920" height="1080" aria-hidden="true"></canvas>
+</div>
+<header>
+<nav><a href="#home">Home</a><a href="#work">Work</a><a href="#about">About</a><a href="#playground">Playground</a></nav>
+<button aria-controls="voice" aria-expanded="false" aria-pressed="false">Say hello</button>
+</header>
+<section><h1>Small penguin.<br>Big ideas.</h1>
+<p>Making cool things for a warmer world.</p>
+<a class="cta" href="#contact">Let’s make something cool <span>⟶</span></a></section>
+<dialog aria-labelledby="title"><form method="dialog"><button aria-label="Close">×</button></form><h2 id="title"></h2><p></p><a class="action"></a></dialog>
+<aside hidden id="voice" aria-label="Peg voice">
+<button id="mic" aria-label="Speak to Peg" title="Speak to Peg"><i class="ripple" aria-hidden="true"></i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg></button>
+<div id="strip" role="status"><div id="words"></div></div>
+<button id="replay" aria-label="Replay voice" title="Replay voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9h4l5-5v16l-5-5H3ZM16 8q4 4 0 8M19 5q7 7 0 14"/></svg></button>
+<button id="close" aria-label="Close voice">&times;</button>
+</aside>
+<audio id="pegAudio" preload="auto" src="assets/peg-intro.mp3" playsinline></audio>
+</main></html>

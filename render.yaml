@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: peg-voice
+    runtime: python
+    buildCommand: pip install -r callback/requirements.txt sherpa-onnx==2.0.4 numpy==2.5.5
+    startCommand: cd callback && uvicorn preview:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.11
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: ELEVENLABS_VOICE_ID
+        value: jKjt13bwGD2cc288Fzw4
+      - key: WEBHOOK_TOKEN
+        generateValue: true
+      - key: OPENROUTER_MODEL
+        value: nvidia/nemotron-3.5-lightning:free
+      - key: VOICE_REQUESTS_PER_MINUTE
+        value: "10"
+      - key: LISTEN_REQUESTS_PER_MINUTE
+        value: "30"
