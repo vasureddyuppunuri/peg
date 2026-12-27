@@ -235,7 +235,9 @@ async def speak(s, key, sentence, fmt):
     async def connect():
         req = s.tts.build_request("POST", f"/v1/text-to-speech/{s.voice}/stream",
             params={"output_format": fmt}, headers={"xi-api-key": key},
-            json={"text": sentence, "model_id": s.voice_model})
+            json={"text": sentence, "model_id": s.voice_model,
+                  "voice_settings": {"speed": 0.94, "stability": 0.55,
+                                     "similarity_boost": 0.72, "use_speaker_boost": False}})
         response = await s.tts.send(req, stream=True)
         try:
             response.raise_for_status()

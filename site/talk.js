@@ -1,5 +1,5 @@
 const voice=$('#voice'), mic=$('#mic'), words=$('#words')
-const intro="Hi, I’m Peg. Bunny made me for you. We will be friends from now on!"
+const intro="Hi there! My name is Peg. Bunny made me for you. We’ll be friends from now on!"
 const unavailable="Oh oh, my brain is braining. I’m sorry, I’m not available right now. So sorry!"
 if(['127.0.0.1','localhost'].includes(location.hostname)&&['8122','8121','8120','8117'].includes(location.port))
   location.replace('http://127.0.0.1:8123/')
@@ -80,7 +80,7 @@ function speak(text,src,done=resumeListening,playlist=null){
     caption('Sound blocked. Tap the speaker to retry.',4000,true)
   }
   player.onplaying=()=>{if(id===attempt){phase('reply');caption(text,player.duration*1000||4000);occasionalHop()}}
-  player.onended=()=>{if(id===attempt)done()}
+  player.onended=()=>{if(id===attempt){endIntro();done()}}
   player.onerror=failed
   if(player.src!==src)player.src=src
   player.play().catch(failed)
@@ -102,7 +102,8 @@ button.onclick=()=>{
   if(!voice.hidden)return closeVoice()
   voice.hidden=false
   button.setAttribute('aria-expanded','true')
-  enableMic()
+  const introDone=new Promise(resolve=>{finishIntro=resolve})
+  enableMic(introDone)
   speak(intro,introURL)
   mic.focus({preventScroll:true})
 }
@@ -181,7 +182,13 @@ function resetFrames(){
   lastVoice=voiced=0
   mic.style.removeProperty('--level')
 }
+let finishIntro=null
+function endIntro(){
+  finishIntro?.()
+  finishIntro=null
+}
 function releaseMic(){
+  endIntro()
   session++
   enabled=false
   clearTimeout(resumeTimer)
@@ -203,7 +210,7 @@ function resumeListening(){
     caption('Listening…')
   },300)
 }
-async function enableMic(){
+async function enableMic(introDone=null){
   if(enabled)return
   problem=''
   if(!navigator.mediaDevices?.getUserMedia){
@@ -211,7 +218,7 @@ async function enableMic(){
     return resumeListening()
   }
   if(!consent){
-    consent=confirm('Hands-free conversation keeps your microphone open until you stop the microphone or leave. Audio is transcribed locally. OpenRouter and its provider receive recent text, and ElevenLabs receives the reply. Continue?')
+    consent=confirm('Hands-free conversation keeps your microphone open until you stop the microphone or leave. Audio is transcribed on the PEG server. OpenRouter and its provider receive recent text, and ElevenLabs receives the reply. Continue?')
     if(!consent)return
   }
   const id=++session
@@ -222,6 +229,9 @@ async function enableMic(){
     await ctx.resume()
     if(id!==session)return
     await ctx.audioWorklet.addModule('record.js')
+    if(id!==session)return
+    // Avoid changing the device audio route during the greeting.
+    if(introDone)await introDone
     if(id!==session)return
     const input=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}})
     if(id!==session){input.getTracks().forEach(t=>t.stop());return}

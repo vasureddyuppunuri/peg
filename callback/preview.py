@@ -35,7 +35,7 @@ async def website_lifespan(app):
 
 
 app = FastAPI(lifespan=website_lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-fixed={'intro':'Hi, I’m Peg. Bunny made me for you. We will be friends from now on!',
+fixed={'intro':'Hi there! My name is Peg. Bunny made me for you. We’ll be friends from now on!',
        'sorry':'Oh oh, my brain is braining. I’m sorry, I’m not available right now. So sorry!'}
 lock=asyncio.Lock()
 asr_lock=asyncio.Lock()
