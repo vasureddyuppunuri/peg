@@ -1,0 +1,9 @@
+{
+  "name": "PEG",
+  "short_name": "PEG",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [
+    { "src": "/assets/joyful-pip.png", "sizes": "1254x1254", "type": "image/png" }
+  ]
+}
