@@ -236,3 +236,8 @@ header button[aria-expanded="true"]{display:none}
   main section .cta{margin:6dvh 0 0;font-size:16px;padding:.8em 1.25em}
   main:not(:has(#voice:not([hidden]))) :is(.scene,.shadow){translate:23vw 4dvh}
 }
+@media(min-width:761px) and (aspect-ratio > 5/4){
+  header{left:5.85%;width:auto;right:6%}
+  header nav{left:0;transform:none}
+  @media(max-aspect-ratio:17/10){header{left:4%}}
+}
