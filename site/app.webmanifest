@@ -1,9 +1,16 @@
 {
-  "name": "PEG",
-  "short_name": "PEG",
+  "name": "Baby Peg",
+  "short_name": "Baby Peg",
   "start_url": "/",
   "display": "standalone",
   "icons": [
-    { "src": "/assets/joyful-pip.png", "sizes": "1254x1254", "type": "image/png" }
-  ]
+    {
+      "src": "/assets/baby-peg.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "background_color": "#e4f3ff",
+  "theme_color": "#e4f3ff"
 }

@@ -51,6 +51,7 @@ function eye(cx,cy,side,lid){
   c.restore()
 }
 const button=$('header button')
+$('.cta').onclick=()=>{if($('#voice').hidden)button.click();else $('#mic').focus()}
 let mode='',start=0,level=0,state=0,changed=0
 function amplitude(){
   if(mode!=='reply'||!decoded)return 0
@@ -191,8 +192,13 @@ for(let i=0;i<56;i++){
   $('.snow').append(dot)
 }
 layout()
+const welcome=$('#welcome')
+const dismiss=()=>welcome.classList.add('finished')
+const deadline=setTimeout(dismiss,5500)
+const firstWave=new Promise(resolve=>setTimeout(resolve,phone.matches&&!reduced.matches?1350:0))
 Promise.all([sky,base,...frames].map(im=>im.decode())).then(()=>{
   isolate()
+  scene.classList.add("ready")
   render()
   const observer=new ResizeObserver(render)
   observer.observe(canvas)
@@ -200,13 +206,18 @@ Promise.all([sky,base,...frames].map(im=>im.decode())).then(()=>{
   new ResizeObserver(layout).observe($('main'))
   window.addEventListener('resize',()=>{layout();render()})
   requestAnimationFrame(animate)
+}).catch(()=>{
+  // Show the intact landscape if one of the animation frames is unavailable.
+  scene.classList.add('still')
+}).finally(()=>{
+  clearTimeout(deadline)
+  firstWave.then(dismiss)
 })
 
 const pages={
-  work:['Work','Peg’s first project is this interactive snow scene. Move your pointer across the sky, then say hello.','Try it','#home'],
-  about:['About Peg','I’m Peg, a small penguin who makes playful things for the web. My favorite part is the moment someone smiles back.','Visit the playground','#playground'],
-  playground:['Playground','Find the cabin on the snowy hill. Can you get Peg to look at its chimney? Move your pointer or tap the snow.','Play','#home'],
-  contact:['Let’s make something cool','We can invent a story together, or just talk about your day.','Talk to Peg','#home']
+  about:['Meet Baby Peg','I’m a little penguin who loves big questions. Tell me something that made you smile today, or ask me for a bedtime story.','Say hello','#contact'],
+  playground:['How to play','Move your pointer to catch my eye. Choose Say hello and allow microphone access. When you see Listening, start talking.','Try it','#contact'],
+  contact:['Talk to Baby Peg','Say hello to start a voice conversation.','Say hello','#home']
 }
 const dialog=$('dialog')
 function route(){
@@ -216,7 +227,7 @@ function route(){
   $('dialog p').textContent=page[1]
   $('.action').textContent=page[2]
   $('.action').href=page[3]
-  $('.action').onclick=location.hash==='#contact'?()=>{dialog.close();button.click()}:null
+  $('.action').onclick=e=>{e.preventDefault();dialog.close();$('.cta').click()}
   dialog.showModal()
 }
 dialog.onclose=()=>history.replaceState(null,'','#home')
