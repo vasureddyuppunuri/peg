@@ -50,3 +50,27 @@ def test_rate_limit_uses_forwarded_client_ip(monkeypatch):
         mod.enforce_rate_limit(make_request(forwarded='192.0.2.11, 10.0.0.5'),'VOICE')
     assert limited.value.status_code==429
     mod.enforce_rate_limit(make_request(forwarded='192.0.2.12, 10.0.0.4'),'VOICE')
+
+
+def test_owner_keys(monkeypatch):
+    from starlette.testclient import TestClient
+    from types import SimpleNamespace
+    mod.rate_windows.clear()
+    monkeypatch.setenv("PUBLIC_ORIGIN","https://peg.example.com")
+    monkeypatch.setenv("SETTINGS_PASSWORD","x"*36)
+    for name in ("router_keys","eleven_keys"):
+        monkeypatch.setattr(mod.app.state,name,SimpleNamespace(keys=["primary"],until=[0]),raising=False)
+    c=TestClient(mod.app,base_url="https://peg.example.com",client=("192.0.2.44",1234))
+    c.headers["Origin"]="https://peg.example.com"
+    path="/settings/keys"
+    data={"router":"sk-or-"+"a"*30+",sk-or-"+"b"*30,"eleven":"sk_"+"c"*30}
+    assert c.post(path,json=data).status_code==403
+    c.headers["Authorization"]="Bearer "+"x"*36
+    assert c.post(path,json=dict(data,eleven="bad")).status_code==400
+    assert mod.app.state.router_keys.keys==["primary"]
+    assert c.post(path,json=data).json()=={"added":3}
+    assert c.post(path,json=data).json()=={"added":0}
+    assert len(mod.app.state.router_keys.until)==3
+    assert len(mod.app.state.eleven_keys.until)==2
+    c.headers["Origin"]="https://other.example.com"
+    assert c.post(path,json=data).status_code==403

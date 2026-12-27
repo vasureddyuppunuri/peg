@@ -233,3 +233,34 @@ function route(){
 dialog.onclose=()=>history.replaceState(null,'','#home')
 window.onhashchange=route
 route()
+
+const keyPanel=$('#keyPanel'), keyForm=$('#keyForm'), keyStatus=$('#keyForm [role="status"]')
+$('#settings').onclick=()=>keyPanel.showModal()
+keyPanel.onclose=()=>{keyForm.reset();keyStatus.textContent=''}
+keyForm.onsubmit=async event=>{
+  event.preventDefault()
+  const {password,router,eleven}=Object.fromEntries(new FormData(keyForm))
+  if(!router.trim()&&!eleven.trim()){
+    keyStatus.textContent='Enter at least one backup key.'
+    return
+  }
+  const submit=keyForm.querySelector('button')
+  submit.disabled=true
+  keyStatus.textContent='Adding keys…'
+  try{
+    const response=await fetch('/settings/keys',{method:'POST',cache:'no-store',redirect:'error',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+password.trim()},
+      body:JSON.stringify({router,eleven})})
+    if(!keyPanel.open)return
+    if(!response.ok){
+      keyStatus.textContent=({400:'Check the key formats and providers.',403:'Check the owner password.',
+        409:'Each provider supports up to 12 keys including the primary.',429:'Too many attempts. Wait a minute.'})[response.status]||'Could not add keys. Check the server settings.'
+      return
+    }
+    const {added}=await response.json()
+    keyForm.reset()
+    keyStatus.textContent=added ? added+' backup key'+(added===1?'':'s')+' added.' : 'These keys are already configured.'
+  }catch{
+    if(keyPanel.open)keyStatus.textContent='Connection interrupted. Try again.'
+  }finally{submit.disabled=false}
+}

@@ -1,5 +1,7 @@
 """PEG website and voice API."""
 import json
+import re
+import secrets
 from contextlib import aclosing
 from fastapi.responses import StreamingResponse
 import asyncio, base64, ipaddress, logging, os, time
@@ -101,6 +103,48 @@ def enforce_rate_limit(request, endpoint):
         retry_after=max(1,int(RATE_WINDOW-(now-attempts[0])))
         raise HTTPException(429,'Too many requests',headers={'Retry-After':str(retry_after)})
     attempts.append(now)
+
+
+@app.post("/settings/keys", include_in_schema=False)
+async def add_keys(request: Request):
+    verify_site_request(request)
+    enforce_rate_limit(request, "SETTINGS")
+    password = os.getenv("SETTINGS_PASSWORD", "")
+    if len(password) < 24:
+        raise HTTPException(503)
+    if not secrets.compare_digest(request.headers.get("authorization", "").encode(),
+                                  ("Bearer " + password).encode()):
+        raise HTTPException(403)
+    if request.headers.get("content-type") != "application/json":
+        raise HTTPException(415)
+    size = request.headers.get("content-length", "")
+    if not size.isdigit() or len(size) > 4 or int(size) > 5000:
+        raise HTTPException(413)
+    try:
+        data = await request.json()
+    except (ValueError, RecursionError):
+        raise HTTPException(400) from None
+    if not isinstance(data, dict):
+        raise HTTPException(400)
+    state = request.app.state
+    changes = []
+    for name, prefix, pool in (("router", "sk-or-", state.router_keys),
+                               ("eleven", "sk_", state.eleven_keys)):
+        raw = data.get(name, "")
+        if not isinstance(raw, str):
+            raise HTTPException(400)
+        keys = list(dict.fromkeys(re.findall(r"[^,\s]+", raw)))
+        if any(not re.fullmatch(prefix + r"[A-Za-z0-9_-]{16,240}", k) for k in keys):
+            raise HTTPException(400)
+        new = [k for k in keys if k not in pool.keys]
+        if len(pool.keys) + len(new) > 12:
+            raise HTTPException(409)
+        changes.append((pool, new))
+    # Validate both providers first. No await while changing the live pools.
+    for pool, new in changes:
+        pool.keys.extend(new)
+        pool.until.extend([0.0] * len(new))
+    return {"added": sum(len(new) for _, new in changes)}
 
 
 @app.get('/health')
