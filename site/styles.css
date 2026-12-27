@@ -242,8 +242,8 @@ header button[aria-expanded="true"]{display:none}
   @media(max-aspect-ratio:17/10){header{left:4%}}
 }
 
-#settings{display:flex;align-items:center;gap:.5em;margin-left:12px;padding-inline:1.2em}
-#settings svg{width:1.25em}
+#settings{display:grid;place-items:center;margin-left:12px;padding:0;width:max(44px,2.85em);aspect-ratio:1;border-radius:50%}
+#settings svg{width:50%}
 #keyPanel{color:#142b43;background:linear-gradient(160deg,#eef7ff,#fff 48%);max-height:90dvh}
 #keyTitle{margin:4px 0 12px;font-size:25px;letter-spacing:-.04em}
 #keyPanel p{font-size:15px;line-height:1.45;margin:0;color:#425d74;letter-spacing:normal}
