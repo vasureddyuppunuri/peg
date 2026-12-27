@@ -1,4 +1,7 @@
 """PEG website and voice API."""
+import json
+from contextlib import aclosing
+from fastapi.responses import StreamingResponse
 import asyncio, base64, ipaddress, logging, os, time
 from collections import deque
 from contextlib import asynccontextmanager
@@ -153,6 +156,26 @@ async def synth(s,text,kind):
         return path.read_bytes()
 
 
+async def voice_parts(s, turns):
+    async def packet(text):
+        sound = await synth(s, text, None)
+        return json.dumps({"reply": text, "audio": base64.b64encode(sound).decode()}) + "\n"
+
+    try:
+        async with asyncio.timeout(50):
+            history = [t.model_dump() for t in turns[:-1]]
+            async with aclosing(sentences(s, turns[-1].content, history)) as lines:
+                first = await anext(lines)
+                # Bound synthesis to two requests even for long answers.
+                yield await packet(first)
+                rest = " ".join([line async for line in lines])
+                if rest:
+                    yield await packet(rest)
+    except Exception as exc:
+        logging.warning("Voice stream failed: %s", type(exc).__name__)
+        yield '{"error":503}\n'
+
+
 @app.post('/voice')
 async def voice(request:Request, turns:list[Turn], kind:Literal['intro','sorry','reply']='reply'):
     verify_site_request(request)
@@ -160,6 +183,9 @@ async def voice(request:Request, turns:list[Turn], kind:Literal['intro','sorry',
     if len(turns)>5 or (kind=='reply' and (not turns or turns[-1].role!='user')):
         raise HTTPException(422)
     s=request.app.state
+    if kind == "reply" and request.headers.get("accept") == "application/x-ndjson":
+        return StreamingResponse(voice_parts(s, turns), media_type="application/x-ndjson",
+                                 headers={"Cache-Control":"no-store", "X-Accel-Buffering":"no"})
     async with asyncio.timeout(55):
         if kind=='reply':
             try:

@@ -92,7 +92,8 @@ async def lifespan(app):
     s.voice = required("ELEVENLABS_VOICE_ID")
     if not re.fullmatch(r"[\w-]{1,128}", s.voice, re.ASCII):
         raise RuntimeError("Invalid voice ID")
-    s.eleven_key = required("ELEVENLABS_API_KEY")
+    s.eleven_keys = KeyPool("ELEVENLABS")
+    s.router_keys = KeyPool("OPENROUTER")
     s.model = os.getenv("OPENROUTER_MODEL", "openai/gpt-4o-mini")
     s.voice_model = os.getenv("ELEVENLABS_MODEL", "eleven_flash_v2_5")
     s.format = os.getenv("OUTPUT_FORMAT", "mp3_44100_128")
@@ -108,7 +109,7 @@ async def lifespan(app):
         log.warning("In-memory deduplication only: run one worker, no restart protection")
     s.claims = Claims(redis, ttl)
     try:
-        async with openai.AsyncOpenAI(api_key=required("OPENROUTER_API_KEY"),
+        async with openai.AsyncOpenAI(api_key=s.router_keys.keys[0],
                 base_url="https://openrouter.ai/api/v1", max_retries=0, timeout=15) as s.router, \
                 httpx.AsyncClient(base_url="https://api.elevenlabs.io",
                     timeout=httpx.Timeout(15, connect=4, pool=3),
@@ -156,13 +157,55 @@ async def retry(operation):
         await asyncio.sleep(delay)
 
 
+class KeyPool:
+    def __init__(self, provider):
+        primary = required(provider + "_API_KEY")
+        extra = os.getenv(provider + "_BACKUP_KEYS", "")
+        self.keys = list(dict.fromkeys([primary, *re.findall(r"[^,\s]+", extra)]))
+        self.until = [0.0] * len(self.keys)
+
+    async def stream(self, start):
+        now = time.monotonic()
+        ready = [i for i, t in enumerate(self.until) if t <= now]
+        if not ready:
+            raise RuntimeError("Provider temporarily unavailable")
+        for i in ready:
+            emitted = False
+            try:
+                async with aclosing(start(self.keys[i])) as items:
+                    async for item in items:
+                        emitted = True
+                        yield item
+                if not emitted:
+                    raise RuntimeError("Empty provider response")
+                return
+            except (openai.APIError, httpx.HTTPError, RuntimeError, ValueError) as exc:
+                status = getattr(exc, "status_code", None) or getattr(
+                    getattr(exc, "response", None), "status_code", None)
+                if emitted or (status and status < 500 and status not in (401,402,403,408,429)):
+                    raise
+                if len(self.keys) > 1:
+                    self.until[i] = time.monotonic() + (300 if status in (401,402,403) else 30)
+                if i == ready[-1]:
+                    raise
+
+
 async def sentences(s, text, history=()):
     if re.search(r"\b(?:who\s+(?:\w+\s+){0,3}(?:made|built|created|designed|developed|invented|programmed)\s+(?:you|u|peg)|who(?:'s| is)\s+(?:your|peg's)\s+(?:creator|maker|developer)|who\s+(?:were you|was peg)\s+(?:made|created|built)\s+by)\b",text.replace("’","'"),re.I):
         yield "I am created by Bunny."
         return
-    stream = await retry(lambda: s.router.chat.completions.create(
+    async with aclosing(s.router_keys.stream(lambda key: generate(s, key, text, history))) as lines:
+        async for line in lines:
+            yield line
+
+
+async def generate(s, key, text, history):
+    router = s.router if key == s.router_keys.keys[0] else s.router.with_options(api_key=key)
+    async def connect():
+        return await router.chat.completions.create(
         model=s.model, stream=True, max_tokens=160, extra_body={"reasoning":{"enabled":False}},
-        messages=[{"role": "system", "content": PROMPT}, *history, {"role": "user", "content": text}]))
+        messages=[{"role": "system", "content": PROMPT}, *history, {"role": "user", "content": text}])
+    stream = await retry(connect) if len(s.router_keys.keys) == 1 else await connect()
     pending = ""
     async with stream:
         async for chunk in stream:
@@ -183,9 +226,15 @@ async def sentences(s, text, history=()):
 
 
 async def speech(s, sentence, fmt):
+    async with aclosing(s.eleven_keys.stream(lambda key: speak(s, key, sentence, fmt))) as blocks:
+        async for block in blocks:
+            yield block
+
+
+async def speak(s, key, sentence, fmt):
     async def connect():
         req = s.tts.build_request("POST", f"/v1/text-to-speech/{s.voice}/stream",
-            params={"output_format": fmt}, headers={"xi-api-key": s.eleven_key},
+            params={"output_format": fmt}, headers={"xi-api-key": key},
             json={"text": sentence, "model_id": s.voice_model})
         response = await s.tts.send(req, stream=True)
         try:
@@ -197,7 +246,7 @@ async def speech(s, sentence, fmt):
             await response.aclose()
             raise
 
-    response = await retry(connect)
+    response = await retry(connect) if len(s.eleven_keys.keys) == 1 else await connect()
     async with aclosing(response):
         received = False
         async for block in response.aiter_bytes():

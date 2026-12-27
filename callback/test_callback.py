@@ -154,3 +154,47 @@ def test_bunny(client, question):
         return [line async for line in mod.sentences(s,question)]
     assert asyncio.run(check())==['I am created by Bunny.']
     assert not s.calls
+
+@pytest.mark.parametrize("status", [401,402,403,429,503])
+def test_failover_and_cooldown(monkeypatch,status):
+    monkeypatch.setenv("TEST_API_KEY","first")
+    monkeypatch.setenv("TEST_BACKUP_KEYS","first,second\nthird")
+    pool=mod.KeyPool("TEST")
+    calls=[]
+    async def start(key):
+        calls.append(key)
+        if key=="first":
+            httpx.Response(status,request=httpx.Request("GET","https://example.test")).raise_for_status()
+        yield key
+    async def run():
+        for _ in range(2):
+            assert [part async for part in pool.stream(start)]==["second"]
+    asyncio.run(run())
+    assert calls==["first","second","second"]
+
+
+def test_no_duplicate_partial_stream(monkeypatch):
+    monkeypatch.setenv("TEST_API_KEY","first")
+    monkeypatch.setenv("TEST_BACKUP_KEYS","second")
+    calls=[]
+    async def start(key):
+        calls.append(key)
+        yield b"partial"
+        raise httpx.ReadTimeout("timeout")
+    async def run():
+        with pytest.raises(httpx.ReadTimeout):
+            [part async for part in mod.KeyPool("TEST").stream(start)]
+    asyncio.run(run())
+    assert calls==["first"]
+
+
+def test_voice_stream_order(client):
+    import preview, json
+    _,s=client
+    async def run():
+        parts=preview.voice_parts(s,[preview.Turn(role="user",content="hi")])
+        assert json.loads(await anext(parts))["reply"]=="Hello there."
+        assert " How are" not in s.calls
+        assert json.loads(await anext(parts))["reply"]=="How are you?"
+        await parts.aclose()
+    asyncio.run(run())

@@ -66,9 +66,9 @@ async function measure(src,id){
     if(id===attempt&&!voice.hidden)decoded=buffer
   }catch{/* Animation is optional if decoding is unsupported. */}
 }
-function speak(text,src){
+function speak(text,src,done=resumeListening,playlist=null){
   const id=attempt
-  replay={text,src}
+  replay=playlist||[{text,src}]
   decoded=null
   caption(text)
   phase('starting')
@@ -80,7 +80,7 @@ function speak(text,src){
     caption('Sound blocked. Tap the speaker to retry.',4000,true)
   }
   player.onplaying=()=>{if(id===attempt){phase('reply');caption(text,player.duration*1000||4000);occasionalHop()}}
-  player.onended=()=>{if(id===attempt)resumeListening()}
+  player.onended=()=>{if(id===attempt)done()}
   player.onerror=failed
   if(player.src!==src)player.src=src
   player.play().catch(failed)
@@ -89,7 +89,14 @@ function speak(text,src){
 $('#replay').onclick=()=>{
   if(!replay)return
   stop()
-  speak(replay.text,replay.src)
+  const list=replay
+  let i=0
+  function play(){
+    const item=list[i++]
+    if(item)speak(item.text,item.src,play,list)
+    else resumeListening()
+  }
+  play()
 }
 button.onclick=()=>{
   if(!voice.hidden)return closeVoice()
@@ -115,21 +122,57 @@ async function answer(text){
   const id=attempt
   phase('thinking')
   caption('Just a moment… Peg is thinking about your words…',3500,true)
-  request=new AbortController()
-  const timeout=setTimeout(()=>request.abort(),60000)
+  const controller=request=new AbortController()
+  const timeout=setTimeout(()=>controller.abort(),55000)
+  const next=[...turns,{role:'user',content:text.slice(0,700)}]
+  const parts=[]
+  let index=0,playing=false,finished=false
+  function pump(){
+    if(id!==attempt||playing)return
+    const part=parts[index]
+    if(!part){
+      if(finished)resumeListening()
+      else phase('thinking')
+      return
+    }
+    index++
+    playing=true
+    speak(part.text,part.src,()=>{playing=false;pump()},parts)
+  }
   try{
-    const next=[...turns,{role:'user',content:text.slice(0,700)}]
-    const result=await fetch('/voice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(next),signal:request.signal})
+    const result=await fetch('/voice',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/x-ndjson'},body:JSON.stringify(next),signal:controller.signal})
     if(!result.ok)throw Error()
-    const data=await result.json(); const reply=data.reply.trim()
-    if(!reply)throw Error()
-    if(id!==attempt)return
-    if(/\bnvidia\b/i.test(reply)&&/\b(?:created|made|developed|built|creator)\b/i.test(reply))return sayCreator(text)
-    if(!data.audio)throw Error()
-    turns=[...next,{role:'assistant',content:reply}].slice(-4)
-    speak(reply,'data:audio/mpeg;base64,'+data.audio)
-  }catch{if(id===attempt)speak(unavailable,'assets/peg-sorry.mp3')}
-  finally{clearTimeout(timeout)}
+    const reader=result.body.getReader(), decoder=new TextDecoder()
+    let pending=''
+    while(true){
+      const {value,done}=await reader.read()
+      if(id!==attempt)return
+      pending+=decoder.decode(value,{stream:!done})
+      const lines=pending.split('\n')
+      pending=done?'':lines.pop()
+      for(const line of lines){
+        if(!line.trim())continue
+        const data=JSON.parse(line)
+        if(!data.audio||!data.reply?.trim())throw Error()
+        const reply=data.reply.trim()
+        if(!parts.length&&/\bnvidia\b/i.test(reply)&&/\b(?:created|made|developed|built|creator)\b/i.test(reply)){
+          controller.abort()
+          return sayCreator(text)
+        }
+        parts.push({text:reply,src:'data:audio/mpeg;base64,'+data.audio})
+        turns=[...next,{role:'assistant',content:parts.map(p=>p.text).join(' ').slice(0,700)}].slice(-4)
+        pump()
+      }
+      if(done)break
+    }
+    if(!parts.length)throw Error()
+  }catch{
+    if(id===attempt&&!parts.length)speak(unavailable,'assets/peg-sorry.mp3')
+  }finally{
+    clearTimeout(timeout)
+    finished=true
+    if(parts.length)pump()
+  }
 }
 let stream,ctx,node,resumeTimer,session=0,enabled=false,problem=''
 let micFrames=[],lastVoice=0,voiced=0
@@ -211,7 +254,7 @@ async function enableMic(){
         voiced++
       }
       if(!lastVoice&&micFrames.length>4)micFrames.shift()
-      if(lastVoice&&(micFrames.length-lastVoice>=8||micFrames.length>=220)){
+      if(lastVoice&&(micFrames.length-lastVoice>=5||micFrames.length>=220)){
         if(voiced>=2)finish(micFrames)
         else{resetFrames();caption('Listening…')}
       }

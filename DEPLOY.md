@@ -26,3 +26,10 @@ The ONNX model files must be in the repository because `/listen` performs speech
 The blueprint loads the Whisper model before reporting healthy, so the first conversation does not pay the model-loading delay. The service limits each client to 10 voice requests and 30 transcription requests per minute. These limits are per process and reset when the service restarts; they are not a billing cap. Set usage limits or billing alerts with OpenRouter and ElevenLabs before sharing the public URL. For reliable, fast speech recognition, choose an always-on Render instance with at least 1 CPU and 2 GB RAM (`1c-2g`); this is a paid plan. The blueprint leaves the plan unset so it does not silently select a paid tier.
 
 To install on a phone, visit the HTTPS URL in Safari or Chrome and use **Add to Home Screen**. This creates a home-screen shortcut; the site is not configured for offline use.
+
+## Backup API keys
+
+In Render > peg-voice > Environment, keep OPENROUTER_API_KEY and ELEVENLABS_API_KEY as primary secrets.
+Add OPENROUTER_BACKUP_KEYS and ELEVENLABS_BACKUP_KEYS as needed. Each takes that provider's own authorized keys in priority order separated by commas or newlines. Save and deploy. Keep these values out of source control and browser code.
+
+On authentication, quota, throttling, connection or server failures before the first output, PEG tries the next available key. It skips failed keys for five minutes for authentication or payment errors and 30 seconds for transient errors. Cooldowns reset on restart. Keys sharing one account may share quota.
